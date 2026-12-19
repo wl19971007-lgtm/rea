@@ -32,3 +32,49 @@ test('reject invalid and extra input, never echo a text payload', () => {
   }
   assert.equal(assess({...record(),minGain:0}).reason,'invalid-record');
 });
+
+
+const rows = bits => bits.map((passed,i) => ({id:'case-'+i,passed}));
+const paired = (before=[true,false,false],after=[true,true,true]) => ({
+  ...record(), baseline:rows(before), variant:rows(after)
+});
+test('paired outcomes match by ID, not array order, and report only counts', () => {
+  const x = paired();
+  x.variant.reverse();
+  assert.deepEqual(assess(x), {
+    decision:'review-candidate',reason:'threshold-met',gain:2,
+    paired:{total:3,improved:2,regressed:0}
+  });
+});
+test('an improved total cannot hide a formerly passing case that failed', () => {
+  const x = paired([true,false,false,false],[false,true,true,true]);
+  assert.deepEqual(assess(x), {
+    decision:'hold',reason:'fixture-regressed',gain:2,
+    paired:{total:4,improved:3,regressed:1}
+  });
+});
+test('hold on mismatched IDs or lengths even with declared sameFixture', () => {
+  const x = paired();
+  x.variant[1].id='case-other';
+  assert.deepEqual(assess(x), {decision:'hold',reason:'not-comparable'});
+  x.variant.pop();
+  assert.deepEqual(assess(x), {decision:'hold',reason:'not-comparable'});
+});
+test('reject duplicate, malformed, oversized or mixed-format evidence', () => {
+  for (const edit of [
+    x=>{x.baseline[0].id=x.baseline[1].id}, x=>{x.variant[0].id=x.variant[1].id},
+    x=>{x.variant[0].passed='true'}, x=>{x.baseline[0].id='case text'},
+    x=>{x.baseline[0].id='a'.repeat(65)}, x=>{x.baseline[0].tag='extra'},
+    x=>{x.baseline=[]}, x=>{x.baseline=rows(Array(201).fill(true))},
+    x=>{x.variant={passed:2,total:3}}, x=>{x.baseline={passed:1,total:3}}
+  ]) {
+    const x=paired();edit(x);
+    assert.deepEqual(assess(x),{decision:'hold',reason:'invalid-record'});
+  }
+});
+test('paired records still require fixed inputs, external checks and minimum gain', () => {
+  const x=paired();
+  assert.equal(assess({...x,sameFixture:false}).reason,'not-comparable');
+  assert.equal(assess({...x,minGain:3}).reason,'gain-below-threshold');
+  assert.deepEqual(assess({...x,checks:{...x.checks,cost:'unknown'}}).blocked,['cost']);
+});
